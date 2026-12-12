@@ -340,7 +340,43 @@ class ChangeDistiller:
         candidate_matchings: list[tuple[float, int, int, exp.Expr, exp.Expr]] = []
         source_expression_leaves = list(_get_expression_leaves(self._source))
         target_expression_leaves = list(_get_expression_leaves(self._target))
+        # Unique equal bigram histograms score 1, so no other candidate
+        # can win either endpoint. Ambiguous ties still go through the heap.
+        matching_set: set[tuple[int, int]] = set()
+        if self.f <= 1 and len(source_expression_leaves) * len(target_expression_leaves) >= 256:
+
+            def unique_leaves(leaves: list[exp.Expr]) -> dict[tuple, int | None]:
+                unique: dict[tuple, int | None] = {}
+                for leaf in leaves:
+                    histo = self._bigram_histo(leaf)
+                    if histo:
+                        key = (type(leaf), frozenset(histo.items()))
+                        unique[key] = None if key in unique else id(leaf)
+                return unique
+
+            sources = unique_leaves(source_expression_leaves)
+            targets = unique_leaves(target_expression_leaves)
+            for key, sid in sources.items():
+                tid = targets.get(key)
+                if sid is None or tid is None:
+                    continue
+                if (
+                    sid in self._unmatched_source_nodes
+                    and tid in self._unmatched_target_nodes
+                    and _is_same_type(self._source_index[sid], self._target_index[tid])
+                ):
+                    matching_set.add((sid, tid))
+                    self._unmatched_source_nodes.remove(sid)
+                    self._unmatched_target_nodes.remove(tid)
+            target_expression_leaves = [
+                leaf
+                for leaf in target_expression_leaves
+                if id(leaf) in self._unmatched_target_nodes
+            ]
+
         for source_leaf in source_expression_leaves:
+            if id(source_leaf) not in self._unmatched_source_nodes:
+                continue
             for target_leaf in target_expression_leaves:
                 if _is_same_type(source_leaf, target_leaf):
                     similarity_score = self._dice_coefficient(source_leaf, target_leaf)
@@ -357,7 +393,6 @@ class ChangeDistiller:
                         )
 
         # Pick best matchings based on the highest score
-        matching_set = set()
         while candidate_matchings:
             _, _, _, source_leaf, target_leaf = heappop(candidate_matchings)
             if (

@@ -17,6 +17,13 @@ def _edit_sql(edit):
 
 
 class TestDiff(unittest.TestCase):
+    def test_unique_matches_alongside_repeated_columns(self):
+        names = [f"metric_{i}" for i in range(20)] + ["region", "region"]
+        source = parse_one("SELECT " + ", ".join(names))
+        target = parse_one("SELECT " + ", ".join(names + ["new_field"]))
+        changes = diff_delta_only(source, target)
+        self.assertEqual(changes, [Insert(expression=parse_one("new_field"))])
+
     def test_simple(self):
         self._validate_delta_only(
             diff_delta_only(parse_one("SELECT a + b"), parse_one("SELECT a - b")),
