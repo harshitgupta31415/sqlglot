@@ -303,7 +303,14 @@ def to_node(
         # a version that has only the column we care about.
         #   "x", SELECT x, y FROM foo
         #     => "x", SELECT x FROM foo
-        source: exp.Expr = scope.expression.select(select, append=False)
+        # Copy the clauses we keep without copying every discarded projection.
+        query = scope.expression
+        template = query.__class__()
+        template.args = {key: value for key, value in query.args.items() if key != "expressions"}
+        template.comments = query.comments
+        template._meta = query._meta
+        template._type = query._type
+        source: exp.Expr = template.select(select, append=False)
     else:
         source = scope.expression
 
