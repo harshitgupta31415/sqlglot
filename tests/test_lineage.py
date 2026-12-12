@@ -14,6 +14,10 @@ class TestLineage(unittest.TestCase):
     def setUpClass(cls):
         sqlglot.schema = MappingSchema()
 
+    def test_union_lineage_reordered_aliases(self) -> None:
+        nodes = lineage(None, "SELECT a, b FROM t UNION ALL SELECT b, a FROM u", {})
+        self.assertEqual([n.expression.alias_or_name for n in nodes["b"].downstream], ["b", "a"])
+
     def test_lineage(self) -> None:
         node = lineage(
             "a",
