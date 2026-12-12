@@ -14,6 +14,14 @@ class TestLineage(unittest.TestCase):
     def setUpClass(cls):
         sqlglot.schema = MappingSchema()
 
+    def test_trimmed_sources_have_independent_clauses(self) -> None:
+        nodes = lineage(None, "SELECT a, b FROM t WHERE c > 0", {})
+        first, second = nodes["a"].source, nodes["b"].source
+        self.assertEqual(len(first.selects), 1)
+        self.assertEqual(len(second.selects), 1)
+        self.assertIsNot(first.args["where"], second.args["where"])
+        self.assertIs(first.args["where"].parent, first)
+
     def test_lineage(self) -> None:
         node = lineage(
             "a",
