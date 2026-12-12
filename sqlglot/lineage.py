@@ -20,6 +20,14 @@ if t.TYPE_CHECKING:
 logger = logging.getLogger("sqlglot")
 
 
+@dataclass
+class _ScopeMeta:
+    is_star: bool
+    selects: dict[str, exp.Expr]
+    positions: dict[str, int]
+    first_star: int
+
+
 @dataclass(frozen=True)
 class Node:
     name: str
@@ -157,7 +165,7 @@ def lineage(
         raise SqlglotError("Cannot build lineage, sql must be a query")
 
     cache: dict[tuple, Node] = {}
-    scope_meta: dict[int, tuple[bool, dict[str, exp.Expr]]] = {}
+    scope_meta: dict[int, _ScopeMeta] = {}
 
     if column is not None:
         column_name = normalize_identifiers.normalize_identifiers(column, dialect=dialect).name
@@ -208,7 +216,7 @@ def to_node(
     reference_node_name: str | None = None,
     trim_selects: bool = True,
     _cache: dict[tuple, Node] | None = None,
-    _scope_meta: dict[int, tuple[bool, dict[str, exp.Expr]]] | None = None,
+    _scope_meta: dict[int, _ScopeMeta] | None = None,
     on_node: t.Callable[[Node], None] | None = None,
 ) -> Node:
     if isinstance(scope.expression, exp.Subquery):
@@ -230,6 +238,7 @@ def to_node(
     # Find the specific select clause that is the source of the column we want.
     # This can either be a specific, named select or a generic `*` clause.
     selectable = t.cast(exp.Selectable, scope.expression)
+    meta = None
     if isinstance(column, int):
         if column >= len(selectable.selects):
             raise SqlglotError(
@@ -249,30 +258,39 @@ def to_node(
             meta = _scope_meta.get(scope_id)
             if meta is None:
                 select_by_name: dict[str, exp.Expr] = {}
-                for sel in selectable.selects:
-                    select_by_name.setdefault(sel.alias_or_name, sel)
-                meta = (selectable.is_star, select_by_name)
+                positions: dict[str, int] = {}
+                first_star = len(selectable.selects)
+                for i, sel in enumerate(selectable.selects):
+                    name = sel.alias_or_name
+                    select_by_name.setdefault(name, sel)
+                    if isinstance(selectable, exp.SetOperation):
+                        positions.setdefault(name, i)
+                        if sel.is_star:
+                            first_star = min(first_star, i)
+                meta = _ScopeMeta(selectable.is_star, select_by_name, positions, first_star)
                 _scope_meta[scope_id] = meta
-            is_star, select_by_name = meta
-            select = select_by_name.get(column, exp.Star() if is_star else scope.expression)
+            select = meta.selects.get(column, exp.Star() if meta.is_star else scope.expression)
 
     if isinstance(scope.expression, exp.SetOperation):
         name = type(scope.expression).__name__.upper()
         created_setop = upstream is None
         upstream = upstream or Node(name=name, source=scope.expression, expression=select)
 
-        index = (
-            column
-            if isinstance(column, int)
-            else next(
+        if isinstance(column, int):
+            index = column
+        elif meta is not None:
+            index = min(meta.positions.get(column, meta.first_star), meta.first_star)
+            if index == len(selectable.selects):
+                index = -1
+        else:
+            index = next(
                 (
                     i
-                    for i, select in enumerate(selectable.selects)
-                    if select.alias_or_name == column or select.is_star
+                    for i, sel in enumerate(selectable.selects)
+                    if sel.alias_or_name == column or sel.is_star
                 ),
-                -1,  # mypy will not allow a None here, but a negative index should never be returned
+                -1,
             )
-        )
 
         if index == -1:
             raise ValueError(f"Could not find {column} in {scope.expression}")
