@@ -17,6 +17,13 @@ def _edit_sql(edit):
 
 
 class TestDiff(unittest.TestCase):
+    def test_reversed_wide_projections(self):
+        names = [f"metric_{i}" for i in range(22)]
+        source = parse_one("SELECT " + ", ".join(names))
+        target = parse_one("SELECT " + ", ".join(reversed(names)))
+        changes = diff_delta_only(source, target)
+        self.assertEqual([c.source.sql() for c in changes if isinstance(c, Move)], names[:-1])
+
     def test_simple(self):
         self._validate_delta_only(
             diff_delta_only(parse_one("SELECT a + b"), parse_one("SELECT a - b")),
