@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import typing as t
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
 from heapq import heappop, heappush
@@ -260,9 +261,7 @@ class ChangeDistiller:
         source_args = [id(e) for e in _expression_only_args(source)]
         target_args = [id(e) for e in _expression_only_args(target)]
 
-        args_lcs = set(
-            _lcs(source_args, target_args, lambda l, r: matchings.get(t.cast(int, l)) == r)
-        )
+        args_lcs = _matched_subsequence(source_args, target_args, matchings)
 
         move_edits = []
         for a in source_args:
@@ -451,9 +450,42 @@ def _expression_only_args(expression: exp.Expr) -> Iterator[exp.Expr]:
     )
 
 
-def _lcs(
-    seq_a: Sequence[T], seq_b: Sequence[T], equal: t.Callable[[T, T], bool]
-) -> Sequence[T | None]:
+def _matched_subsequence(
+    source: list[int], target: list[int], matchings: dict[int, int]
+) -> set[int]:
+    """Find the longest increasing subsequence of matching target positions."""
+    positions = {node: i for i, node in enumerate(target)}
+    tails: list[int] = []
+    ends: list[int] = []
+    previous: dict[int, int | None] = {}
+    seen: set[int] = set()
+    for node in source:
+        other = matchings.get(node)
+        if other is None or other not in positions:
+            continue
+        if other in seen or len(positions) != len(target):
+            # Explicit matches can associate several source nodes with one target.
+            return set(_lcs(source, target, lambda a, b: matchings.get(a) == b))
+        seen.add(other)
+        position = positions[other]
+        length = bisect_left(tails, position)
+        previous[node] = ends[length - 1] if length else None
+        if length == len(tails):
+            tails.append(position)
+            ends.append(node)
+        else:
+            tails[length] = position
+            ends[length] = node
+
+    result: set[int] = set()
+    current = ends[-1] if ends else None
+    while current is not None:
+        result.add(current)
+        current = previous[current]
+    return result
+
+
+def _lcs(seq_a: Sequence[T], seq_b: Sequence[T], equal: t.Callable[[T, T], bool]) -> Sequence[T]:
     """Calculates the longest common subsequence"""
 
     len_a = len(seq_a)
